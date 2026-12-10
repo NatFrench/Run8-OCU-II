@@ -1,6 +1,34 @@
 # Changelog
 
-## Unreleased
+## v2.0-beta3 (10 December 2026)
+
+- **Update check:** at startup the program checks GitHub for a newer release and shows a prompt if
+  there is one. Offline, nothing is shown; the result goes to `events.log`. Beta builds also track
+  pre-releases. Turn it off with `CheckForUpdates`.
+- **AUTO paddle:** holding it up steps the brake one position toward Charge about every 2.5 seconds.
+  Holding it down releases straight to Rel. Clicking a position on the faceplate still selects it.
+- **IND brake:** when a move from a stop is started, the independent brake stays on until the
+  locomotive starts to load.
+- **Wheel slip:** power is cut back one notch at a time while the wheels slip, instead of straight to
+  idle. Sand stays on for 30 seconds after slip (`WheelSlipSandSeconds`). The severe wheel slip
+  announcement doesn't repeat within 30 seconds.
+- **Sander:** sand turns on and off reliably, matching Run8's sander toggle.
+- **Timing:** the PCS reset is 60 seconds (was 120), matching Run8. Power comes on 3 seconds after a
+  stopped train is told to move (was 5); the bell still rings for 5 seconds.
+- **Settings file:** release builds keep only the operator settings in `settings.json`. The rest of
+  the tuning is fixed in the program.
+- Moving AUTO off Rel (Min, Light, Med or Full) announces "Operator requested train brake", not
+  only Full. Charge still stays quiet.
+- Automatic impending-move bell lasts about 5 seconds (`AutoBellSeconds`; was 2), timed from a BC
+  Rail OCU IIE video with the Bell switch Off (~4 strikes). Throttle stays idle for the first 3
+  seconds (`MovePowerDelaySeconds`, was 5) of that ring, then loads. The Bell switch still
+  overrides.
+- **Ten and Max speed hold:** Run8 only reports whole mph at/above 10, so Ten and Max use slower
+  throttle and brake step timings (`HighSpeed*Seconds`) while keeping the ±0.5 mph hold/overspeed
+  bands (`HighSpeedHoldBandMph`, `HighSpeedOverspeedDeadbandMph`).
+- **RSC time-out:** holding Time for about 2 seconds while stopped (the tilt time-out gesture)
+  bypasses the RSC vigilance timer for 5 minutes by default (`RscBypassSeconds`). Tilt itself is
+  still switched off; when it returns, Time will do both.
 
 ## v2.0-beta2 (22 November 2026)
 

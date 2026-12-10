@@ -72,7 +72,41 @@ public partial class MainWindow : Window
         ApplySettings(OverlaySettings.Load());
         _timer.Tick += (_, _) => Tick();
         _timer.Start();
-        ContentRendered += (_, _) => Dispatcher.BeginInvoke(WarnIfTalkerMissing, DispatcherPriority.ApplicationIdle);
+        ContentRendered += (_, _) =>
+        {
+            Dispatcher.BeginInvoke(WarnIfTalkerMissing, DispatcherPriority.ApplicationIdle);
+            if (_settings.CheckForUpdates)
+                _ = CheckForUpdatesAsync();
+        };
+    }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        var result = await UpdateChecker.CheckAsync();
+        switch (result.Status)
+        {
+            case UpdateCheckStatus.UpToDate:
+                _log.Note($"update: connected to {UpdateChecker.Repo}, up to date ({result.CurrentVersion})");
+                break;
+            case UpdateCheckStatus.UpdateAvailable:
+                _log.Note($"update: connected to {UpdateChecker.Repo}, update available ({result.CurrentVersion} -> {result.LatestVersion})");
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (!IsLoaded)
+                        return;
+                    var answer = MessageBox.Show(this,
+                        $"A new version of Run8 OCU II is available: {result.LatestVersion}\n"
+                        + $"You are currently running {result.CurrentVersion}.\n\n"
+                        + "Open the GitHub release page to download it?",
+                        "Update available", MessageBoxButton.YesNo, MessageBoxImage.Information);
+                    if (answer == MessageBoxResult.Yes && !string.IsNullOrEmpty(result.ReleaseUrl))
+                        Process.Start(new ProcessStartInfo(result.ReleaseUrl) { UseShellExecute = true });
+                }, DispatcherPriority.ApplicationIdle);
+                break;
+            case UpdateCheckStatus.Failed:
+                _log.Note($"update: could not connect to {UpdateChecker.Repo} ({result.Error})");
+                break;
+        }
     }
 
     private void WarnIfTalkerMissing()
@@ -160,6 +194,7 @@ public partial class MainWindow : Window
         double dt = Math.Min(_clock.Elapsed.TotalSeconds, 0.25);
         _clock.Restart();
 
+        _panel.Tick(dt);
         var input = _panel.Snapshot();
         var telemetry = _link?.Latest;
         bool linkOk = _link is not null && _link.TelemetryAge.TotalSeconds < _settings.Rcl.CommLossSeconds;
@@ -228,8 +263,8 @@ public partial class MainWindow : Window
             case KeyAction.SpeedDown when down: p.StepSpeed(-1); break;
             case KeyAction.DirForward when down: p.StepDir(1); break;
             case KeyAction.DirReverse when down: p.StepDir(-1); break;
-            case KeyAction.AutoApply when down: p.StepAuto(1); break;
-            case KeyAction.AutoRelease when down: p.StepAuto(-1); break;
+            case KeyAction.AutoApply: p.SetAutoHold(1, down); break;
+            case KeyAction.AutoRelease: p.SetAutoHold(-1, down); break;
             case KeyAction.IndApply when down: p.StepInd(1); break;
             case KeyAction.IndRelease when down: p.StepInd(-1); break;
             case KeyAction.Rsc: p.SetButton(nameof(OcuPanel.Rsc), down); break;
@@ -321,6 +356,17 @@ public partial class MainWindow : Window
         var antenna = Item("Antenna", () => _view.ShowAntenna = _settings.ShowAntenna = !_settings.ShowAntenna);
         antenna.IsChecked = _settings.ShowAntenna;
         menu.Items.Add(antenna);
+
+#if TESTER_BUILD
+        // Testers build locally and don't want the public release check popping up.
+        var updates = Item("Check for updates at startup", () =>
+        {
+            _settings.CheckForUpdates = !_settings.CheckForUpdates;
+            _settings.Save();
+        });
+        updates.IsChecked = _settings.CheckForUpdates;
+        menu.Items.Add(updates);
+#endif
 
         menu.Items.Add(Item("Key bindings…", ShowBindings));
         menu.Items.Add(Item("Open settings file", () =>

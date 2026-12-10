@@ -62,14 +62,21 @@ public sealed class RclController
     private bool _chargeAnnounced;
     private bool _wasCommandingMove;
     private double _autoBellUntil = double.NegativeInfinity;
+    private double _movePowerAfter = double.NegativeInfinity;
     private PenaltyKind _recoveringFrom;
     // TILT DISABLED for the v1.2 play-test build (see Run).
     // private double _tiltElapsed;
     // private double _tiltBypassUntil = double.NegativeInfinity;
+    private double _rscBypassUntil = double.NegativeInfinity;
     private double _timeHeld;
     private bool _timeAccepted;
     private double _penaltyAt;
     private double _slipUntil = double.NegativeInfinity;
+    private byte _lastIndy;
+    private double _sandUntil = double.NegativeInfinity;
+    private double _severeSlipCooldownUntil = double.NegativeInfinity;
+    private int _slipCap = int.MaxValue;
+    private double _sinceSlipStep;
     private double _messageUntil = double.NegativeInfinity;
     private string _message = "";
     private bool _alerterPulse;
@@ -189,8 +196,10 @@ public sealed class RclController
         _linkWasOk = linkOk;
 
         // Reset Safety Control (vigilance). Runs off STOP even when standing: the job aid's RSC test
-        // is done in COAST with the reverser in neutral.
-        bool rscActive = speed > 0.5 || input.Speed != SpeedSelect.Stop;
+        // is done in COAST with the reverser in neutral. Holding Time (the tilt time-out gesture)
+        // bypasses it for RscBypassSeconds while tilt itself is still switched off.
+        bool rscBypassed = _clock < _rscBypassUntil;
+        bool rscActive = !rscBypassed && (speed > 0.5 || input.Speed != SpeedSelect.Stop);
         bool otherControlResets = _s.AnyControlResetsRsc && controlChanged && _rscElapsed < _s.RscTimeoutSeconds;
         if (rscPressed || otherControlResets || !rscActive || Penalty != PenaltyKind.None)
             _rscElapsed = 0;
@@ -203,8 +212,9 @@ public sealed class RclController
             TriggerPenalty(PenaltyKind.TrainBrake, "Reset safety control timeout");
         }
 
-        // The tilt time-out: Time is held, at a standstill, until the beep. It works without a link
-        // to the sim, as on a real unit.
+        // The tilt time-out gesture: Time is held, at a standstill, until the beep. It works without
+        // a link to the sim, as on a real unit. With tilt switched off it starts an RSC bypass;
+        // when tilt returns, the commented bypass line below comes back too.
         _timeHeld = input.TiltTimeout ? _timeHeld + dt : 0;
         if (!input.TiltTimeout)
             _timeAccepted = false;
@@ -212,6 +222,8 @@ public sealed class RclController
         {
             _timeAccepted = true;
             // _tiltBypassUntil = _clock + _s.TiltBypassSeconds;
+            _rscBypassUntil = _clock + _s.RscBypassSeconds;
+            _rscElapsed = 0;
             Sound?.Invoke(OcuSound.ShortBeep);
             ShowMessage("TIME", 2);
             // Soundboard: ID, TiltTimeoutFrom, OCU, RecoverEMG, Pullback, Out.
@@ -243,9 +255,10 @@ public sealed class RclController
             && !BrakeRecoveryPending)
             TriggerPenalty(PenaltyKind.Emergency, "Operator requested emergency");
 
-        // AUTO Full is a normal train-brake application (job aid 5.5 release afterwards), not a
-        // penalty. Skip while any penalty is active (recovery needs Full) or the pipe is charging.
-        if (input.Auto == AutoBrake.Full && prev.Auto != AutoBrake.Full
+        // Leaving AUTO Rel for any application is a normal train-brake request (job aid 5.5
+        // release afterwards), not a penalty. Charge is for putting cars on air, not an
+        // application. Skip while any penalty is active (recovery needs Full) or the pipe is charging.
+        if (prev.Auto == AutoBrake.Rel && input.Auto is >= AutoBrake.Min and <= AutoBrake.Full
             && Penalty == PenaltyKind.None && !BrakeRecoveryPending)
             Speak("Operator requested train brake", "Recover train brake from beltpack");
 
@@ -296,7 +309,7 @@ public sealed class RclController
                 _ => "",
             };
             _recoveringFrom = PenaltyKind.None;
-            ShowMessage($"{kind}BRAKE RECOVERY COMPLETE", 12);
+            ShowMessage($"{kind}BRAKE RECOVERY COMPLETE", 12, fromLoco: true);
             // Christian: ID, brake recovery complete, consist ready, pullback off,
             // brake pipe fully charged, Out.
             Talker?.Invoke(FormatAnnouncement(
@@ -361,21 +374,39 @@ public sealed class RclController
         bool powerBlocked = BrakeRecoveryPending || lowMr || lowBp || pcsOpen || input.Auto != AutoBrake.Rel
             || input.Ind != IndBrake.Rel || ActiveReverser == ReverserState.Neutral;
 
-        if (t is not null && t.LocoStatus1.HasFlag(LocoStatus1.WheelSlip))
+        bool wheelSlipNow = t is not null && t.LocoStatus1.HasFlag(LocoStatus1.WheelSlip);
+        if (wheelSlipNow)
         {
             if (_clock >= _slipUntil)
-                ShowMessage("WHEEL SLIP", 4);
+            {
+                ShowMessage("WHEEL SLIP", 4, fromLoco: true);
+                _slipCap = Math.Max(0, _speed.Notch - 1);
+                _sinceSlipStep = 0;
+            }
+            else
+            {
+                _sinceSlipStep += dt;
+                if (_sinceSlipStep >= 1.0)
+                {
+                    _sinceSlipStep = 0;
+                    _slipCap = Math.Max(0, Math.Min(_slipCap, _speed.Notch) - 1);
+                }
+            }
             _slipUntil = _clock + 3;
+            _sandUntil = _clock + _s.WheelSlipSandSeconds;
         }
         bool slipping = _clock < _slipUntil;
         _slipElapsed = slipping ? _slipElapsed + dt : 0;
         if (!slipping)
         {
             _slipAnnounced = false;
+            _slipCap = int.MaxValue;
+            _sinceSlipStep = 0;
         }
-        else if (!_slipAnnounced && _slipElapsed >= _s.SevereWheelSlipSeconds)
+        else if (!_slipAnnounced && _slipElapsed >= _s.SevereWheelSlipSeconds && _clock >= _severeSlipCooldownUntil)
         {
             _slipAnnounced = true;
+            _severeSlipCooldownUntil = _clock + _s.SevereWheelSlipRepeatSeconds;
             Speak("Severe wheel slip");
         }
 
@@ -386,7 +417,7 @@ public sealed class RclController
         else if (!_stallWarned && _stallElapsed >= _s.TractionStallSeconds)
         {
             _stallWarned = true;
-            ShowMessage("CAUTION TRAC MTR STALL", 10);
+            ShowMessage("CAUTION TRAC MTR STALL", 10, fromLoco: true);
             // Soundboard: ID, LocoMoveFail, RecoverService, Pullback, Out.
             Speak("Locomotive movement failure", "Recover service from beltpack");
         }
@@ -400,16 +431,31 @@ public sealed class RclController
 
         bool commandingMove = select >= SpeedSelect.Couple && !powerBlocked;
         if (commandingMove && !_wasCommandingMove && stopped)
+        {
             _autoBellUntil = _clock + _s.AutoBellSeconds;
+            _movePowerAfter = _clock + _s.MovePowerDelaySeconds;
+        }
         _wasCommandingMove = commandingMove;
-        int cap = powerBlocked ? 0 : _s.MaxThrottleNotch;
+        int cap = powerBlocked || _clock < _movePowerAfter ? 0 : _s.MaxThrottleNotch;
+        if (select == SpeedSelect.Couple)
+            cap = Math.Min(cap, _s.CoupleMaxThrottleNotch);
+        // Stall on Couple: stop shoving. Operator recovers by leaving Couple (e.g. Stop, then 4).
+        if (_stallWarned && tryingToCouple)
+            cap = 0;
         if (slipping)
-            cap = Math.Min(cap, Math.Max(1, _speed.Notch - 2));
+            cap = Math.Min(cap, _slipCap);
         var (notch, controllerIndy) = _speed.Update(dt, select, speed, t?.AccelerationMphPerMin ?? 0, cap, t?.BrakeCylinderPsi ?? 0);
 
         double indPsi = IndPsi(input.Ind);
         byte indLever = _ind.LeverFor(indPsi);
         byte indy = Math.Max(indLever, controllerIndy);
+        // Starting a move from a stop: keep the independent brake on until the engine loads, so a
+        // train on a grade can't roll the wrong way while the throttle is still at idle.
+        bool holdIndForLoad = Penalty == PenaltyKind.None && stopped && select >= SpeedSelect.Couple
+            && notch == 0 && _lastIndy > indy;
+        if (holdIndForLoad)
+            indy = _lastIndy;
+        _lastIndy = indy;
         if (Penalty != PenaltyKind.None || input.Auto == AutoBrake.Charge)
             indy = 255;
 
@@ -452,7 +498,7 @@ public sealed class RclController
             Reverser = Penalty == PenaltyKind.Emergency ? ReverserState.Neutral : ActiveReverser,
             Bell = input.BellHorn != BellHorn.Off || _clock < _autoBellUntil,
             Horn = input.BellHorn == BellHorn.BellHorn,
-            Sander = input.Sand || _rscHeld >= _s.RscSandHoldSeconds || (slipping && _s.SandOnWheelSlip),
+            Sander = input.Sand || _rscHeld >= _s.RscSandHoldSeconds || (_clock < _sandUntil && _s.SandOnWheelSlip),
             HeadlightFront = (byte)(ActiveReverser == ReverserState.Fwd && input.HeadlightBright ? 2 : 1),
             HeadlightRear = (byte)(ActiveReverser == ReverserState.Rev && input.HeadlightBright ? 2 : 1),
             Alerter = _alerterPulse,
@@ -461,12 +507,12 @@ public sealed class RclController
         if (statusPressed)
         {
             var (shortText, spoken) = BuildStatus(input, t);
-            ShowMessage(shortText, 6);
+            ShowMessage(shortText, 6, fromLoco: true);
             Talker?.Invoke(spoken);
         }
         if (pitchPressed)
         {
-            ShowMessage("PITCH FAILED", 3);
+            ShowMessage("PITCH FAILED", 3, fromLoco: true);
             Speak("Pitch failed. No receiving O C U");
         }
 
@@ -523,7 +569,7 @@ public sealed class RclController
         BrakeRecoveryPending = false;
         _recoveringFrom = PenaltyKind.None;
         _speed.Reset();
-        ShowMessage(display ?? PenaltyCode(kind), display is null ? 4 : 10);
+        ShowMessage(display ?? PenaltyCode(kind), display is null ? 4 : 10, fromLoco: true);
         Speak(reason, RecoverPhrase(kind));
     }
 
@@ -537,11 +583,11 @@ public sealed class RclController
         {
             BrakeRecoveryPending = true;
             _recoveringFrom = kind;
-            ShowMessage("RECOVERED", 3);
+            ShowMessage("RECOVERED", 3, fromLoco: true);
         }
         else
         {
-            ShowMessage("SERVICE BRAKE RECOVERY COMPLETE", 12);
+            ShowMessage("SERVICE BRAKE RECOVERY COMPLETE", 12, fromLoco: true);
         }
     }
 
@@ -568,6 +614,7 @@ public sealed class RclController
         _recoveringFrom = PenaltyKind.None;
         // TILT DISABLED for the v1.2 play-test build (see Run).
         // _tiltElapsed = 0;
+        _rscBypassUntil = double.NegativeInfinity;
         _timeHeld = 0;
         _messageUntil = double.NegativeInfinity;
         _speed.Reset();
@@ -688,6 +735,8 @@ public sealed class RclController
             return $"RSC{Countdown(_s.RscTimeoutSeconds + _s.RscWarningSeconds - _rscElapsed)}";
         if (_clock < _messageUntil)
             return _message;
+        if (!_s.ShowLocomotiveMessages)
+            return "";
         if (_draggingText is not null)
             return _draggingText;
         if (!linkOk)
@@ -701,8 +750,10 @@ public sealed class RclController
         return speed.ToString("0.0");
     }
 
-    private void ShowMessage(string text, double seconds)
+    private void ShowMessage(string text, double seconds, bool fromLoco = false)
     {
+        if (fromLoco && !_s.ShowLocomotiveMessages)
+            return;
         _message = text;
         _messageUntil = _clock + seconds;
         DisplayText = text;

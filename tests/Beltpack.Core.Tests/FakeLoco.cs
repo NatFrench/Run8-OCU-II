@@ -15,7 +15,7 @@ internal sealed class FakeLoco
     public int FeedValve = 90;
     public double Grade;
     public bool PcsOpen;
-    public double PcsResetSeconds = 120;
+    public double PcsResetSeconds = 60;
     public int UndesiredEmergencies;
     public double BrakeCylinder = 72;
     public double TractionPerNotch = 0.3;

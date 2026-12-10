@@ -10,8 +10,16 @@ public enum PanelBrightness { Low, Medium, Full }
 /// </summary>
 public sealed class OcuPanel
 {
+    public const double AutoHoldSeconds = 2.5;
+
     private BellHorn _bellBeforeHorn = BellHorn.Off;
     private bool _powerOn;
+    private bool _autoApplyHeld;
+    private bool _autoReleaseHeld;
+    private double _autoHoldElapsed;
+
+    /// <summary>Direction the spring-loaded AUTO paddle is being held: +1 apply, -1 release, 0 centred.</summary>
+    public int AutoHeld { get; private set; }
 
     /// <summary>
     /// The OCU always powers up with the train brake at Full, whatever AUTO was left at, and with the
@@ -62,6 +70,50 @@ public sealed class OcuPanel
     public void StepDir(int delta) => Step(() => Dir, v => Dir = v, delta);
     public void StepAuto(int delta) => Step(() => Auto, v => Auto = v, delta);
     public void StepInd(int delta) => Step(() => Ind, v => Ind = v, delta);
+
+    /// <summary>
+    /// Holds or releases the spring-loaded AUTO paddle. On the real OCU the paddle must be held
+    /// for about 2-3 s before the next indicator position lights up.
+    /// </summary>
+    public void SetAutoHold(int direction, bool held)
+    {
+        if (direction > 0) _autoApplyHeld = held;
+        else if (direction < 0) _autoReleaseHeld = held;
+
+        int next = (_autoApplyHeld ? 1 : 0) - (_autoReleaseHeld ? 1 : 0);
+        if (next != AutoHeld)
+        {
+            AutoHeld = next;
+            _autoHoldElapsed = 0;
+            Changed?.Invoke();
+        }
+    }
+
+    public void Tick(double dt)
+    {
+        if (AutoHeld == 0 || !PowerOn)
+        {
+            _autoHoldElapsed = 0;
+            return;
+        }
+        _autoHoldElapsed += dt;
+        if (_autoHoldElapsed >= AutoHoldSeconds)
+        {
+            _autoHoldElapsed -= AutoHoldSeconds;
+            if (AutoHeld < 0)
+            {
+                if (Auto != AutoBrake.Rel)
+                {
+                    Auto = AutoBrake.Rel;
+                    Changed?.Invoke();
+                }
+            }
+            else
+            {
+                StepAuto(AutoHeld);
+            }
+        }
+    }
 
     /// <summary>Each press of the sun key steps the panel down a setting, from Low back round to Full.</summary>
     public void StepBrightness()

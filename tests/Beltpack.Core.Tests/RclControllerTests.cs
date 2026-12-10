@@ -164,18 +164,45 @@ public class RclControllerTests
         Assert.EndsWith("Pullback protection off. Out.", h.Talk[^1]);
     }
 
-    [Fact]
-    public void AutoFullAnnouncesOperatorRequestedTrainBrakeWithoutAPenalty()
+    [Theory]
+    [InlineData(AutoBrake.Min)]
+    [InlineData(AutoBrake.Light)]
+    [InlineData(AutoBrake.Med)]
+    [InlineData(AutoBrake.Full)]
+    public void LeavingAutoRelAnnouncesOperatorRequestedTrainBrakeWithoutAPenalty(AutoBrake application)
     {
         var h = new Harness();
         h.ReadyToMove();
         h.Talk.Clear();
-        h.Set(i => i with { Auto = AutoBrake.Full });
+        h.Set(i => i with { Auto = application });
 
         Assert.Equal(PenaltyKind.None, h.Controller.Penalty);
         Assert.Contains("Operator requested train brake.", h.Talk[^1]);
         Assert.Contains("Recover train brake from beltpack.", h.Talk[^1]);
         Assert.EndsWith("Pullback protection off. Out.", h.Talk[^1]);
+    }
+
+    [Fact]
+    public void SteppingAutoFurtherDoesNotRetriggerOperatorRequestedTalker()
+    {
+        var h = new Harness();
+        h.ReadyToMove();
+        h.Set(i => i with { Auto = AutoBrake.Min });
+        h.Talk.Clear();
+        h.Set(i => i with { Auto = AutoBrake.Full });
+
+        Assert.DoesNotContain(h.Talk, m => m.Contains("Operator requested train brake"));
+    }
+
+    [Fact]
+    public void AutoChargeFromRelDoesNotAnnounceOperatorRequestedTrainBrake()
+    {
+        var h = new Harness();
+        h.ReadyToMove();
+        h.Talk.Clear();
+        h.Set(i => i with { Dir = Direction.Neutral, Auto = AutoBrake.Charge });
+
+        Assert.DoesNotContain(h.Talk, m => m.Contains("Operator requested train brake"));
     }
 
     [Fact]
@@ -291,10 +318,10 @@ public class RclControllerTests
     }
 
     [Theory]
-    [InlineData(SpeedSelect.Couple, 1.0)]
-    [InlineData(SpeedSelect.Four, 4.0)]
-    [InlineData(SpeedSelect.Seven, 7.0)]
-    public void HoldsSelectedSpeed(SpeedSelect select, double mph)
+    [InlineData(SpeedSelect.Couple, 1.0, 0.35)]
+    [InlineData(SpeedSelect.Four, 4.0, 0.6)]
+    [InlineData(SpeedSelect.Seven, 7.0, 0.6)]
+    public void HoldsSelectedSpeed(SpeedSelect select, double mph, double band)
     {
         var h = new Harness();
         h.ReadyToMove();
@@ -317,8 +344,44 @@ public class RclControllerTests
             if (i % 100 == 0)
                 h.PressRsc();
         }
-        Assert.InRange(low, mph - 0.6, mph + 0.6);
-        Assert.InRange(high, mph - 0.6, mph + 0.6);
+        Assert.InRange(low, mph - band, mph + band);
+        Assert.InRange(high, mph - band, mph + band);
+    }
+
+    [Fact]
+    public void CoupleDoesNotClimbPastCoupleMaxNotchAgainstAHeavyCut()
+    {
+        // Grade needs more than Couple's notch cap to break away; 4 mph would still move it.
+        var h = new Harness();
+        h.Loco.Grade = h.Settings.CoupleMaxThrottleNotch * h.Loco.TractionPerNotch + 0.05;
+        h.ReadyToMove();
+
+        h.PressRsc();
+        h.Set(i => i with { Speed = SpeedSelect.Couple });
+        // Long enough to load to the Couple cap, short of the stall timer.
+        h.Run(h.Settings.TractionStallSeconds - 2);
+
+        Assert.Equal(0, h.Loco.Speed);
+        Assert.True(h.Controller.Command.Throttle <= h.Settings.CoupleMaxThrottleNotch,
+            $"climbed to notch {h.Controller.Command.Throttle}");
+        Assert.Equal(h.Settings.CoupleMaxThrottleNotch, h.Controller.Command.Throttle);
+        Assert.DoesNotContain(h.Talk, s => s.Contains("Locomotive movement failure"));
+    }
+
+    [Fact]
+    public void CoupleStallCutsPowerAndWarns()
+    {
+        var h = new Harness();
+        h.Loco.Grade = h.Settings.CoupleMaxThrottleNotch * h.Loco.TractionPerNotch + 0.05;
+        h.ReadyToMove();
+
+        h.PressRsc();
+        h.Set(i => i with { Speed = SpeedSelect.Couple });
+        h.Run(h.Settings.TractionStallSeconds + 2);
+
+        Assert.Contains(h.Talk, s => s.Contains("Locomotive movement failure"));
+        Assert.Equal(0, h.Controller.Command.Throttle);
+        Assert.Contains("TRAC MTR STALL", h.Controller.DisplayText);
     }
 
     [Fact]
@@ -627,10 +690,31 @@ public class RclControllerTests
         h.Set(i => i with { Ind = IndBrake.Low });
         Assert.False(h.Controller.Command.IndyBailoff);
         h.Set(i => i with { Ind = IndBrake.Rel });
-        Assert.True(h.Controller.Command.IndyBailoff);
+        // IND stays on while a move from a stop is waiting for the engine to load.
+        Assert.False(h.Controller.Command.IndyBailoff);
 
         h.Set(i => i with { Auto = AutoBrake.Light });
         Assert.False(h.Controller.Command.IndyBailoff);
+    }
+
+    [Fact]
+    public void IndStaysOnUntilTheEngineStartsToLoad()
+    {
+        var h = new Harness();
+        h.ReadyToMove();
+        h.PressRsc();
+        h.Set(i => i with { Ind = IndBrake.Full });
+        h.Set(i => i with { Speed = SpeedSelect.Couple });
+        Assert.Equal(0, h.Controller.Command.Throttle);
+        Assert.True(h.Controller.Command.Indy > 0);
+
+        h.Set(i => i with { Ind = IndBrake.Rel });
+        h.Run(1.0);
+        Assert.True(h.Controller.Command.Indy > 0, "IND released before the engine starts to load");
+
+        h.Run(6.0);
+        Assert.True(h.Controller.Command.Throttle > 0);
+        Assert.Equal(0, h.Controller.Command.Indy);
     }
 
     [Theory]
@@ -742,6 +826,50 @@ public class RclControllerTests
         Assert.Equal("TIME", controller.DisplayText);
     }
 
+    [Fact]
+    public void HoldingTimeBypassesRscForConfiguredDuration()
+    {
+        var h = new Harness();
+        h.Settings.RscBypassSeconds = 10;
+        h.Settings.RscTimeoutSeconds = 3;
+        h.Settings.RscWarningSeconds = 2;
+        h.ReadyToMove();
+
+        h.Set(i => i with { TiltTimeout = true });
+        h.Run(h.Settings.TiltTimeoutHoldSeconds);
+        Assert.Equal("TIME", h.Controller.DisplayText);
+        h.Set(i => i with { TiltTimeout = false });
+
+        h.PressRsc();
+        h.Set(i => i with { Speed = SpeedSelect.Four });
+        // Past the normal RSC interval, still inside the bypass.
+        h.Run(h.Settings.RscBypassSeconds - 1);
+        Assert.Equal(PenaltyKind.None, h.Controller.Penalty);
+        Assert.Equal(AlarmPattern.None, h.Controller.Alarm);
+
+        // Bypass ends, then the vigilance timer runs into its warning window.
+        h.Run(1 + h.Settings.RscTimeoutSeconds + 0.5);
+        Assert.Equal(AlarmPattern.Continuous, h.Controller.Alarm);
+        Assert.Equal(PenaltyKind.None, h.Controller.Penalty);
+
+        h.Run(h.Settings.RscWarningSeconds);
+        Assert.Equal(PenaltyKind.TrainBrake, h.Controller.Penalty);
+    }
+
+    [Fact]
+    public void HighSpeedSelectsUseWiderHoldBands()
+    {
+        var s = new RclSettings();
+        Assert.Equal(s.CoupleHoldBandMph, s.HoldBandFor(SpeedSelect.Couple));
+        Assert.Equal(s.HoldBandMph, s.HoldBandFor(SpeedSelect.Four));
+        Assert.Equal(s.HoldBandMph, s.HoldBandFor(SpeedSelect.Seven));
+        Assert.Equal(s.HighSpeedHoldBandMph, s.HoldBandFor(SpeedSelect.Ten));
+        Assert.Equal(s.HighSpeedHoldBandMph, s.HoldBandFor(SpeedSelect.Max));
+        Assert.Equal(s.HighSpeedOverspeedDeadbandMph, s.OverspeedDeadbandFor(SpeedSelect.Max));
+        Assert.Equal(s.HighSpeedThrottleStepUpSeconds, s.ThrottleStepUpFor(SpeedSelect.Ten));
+        Assert.Equal(s.ThrottleStepUpSeconds, s.ThrottleStepUpFor(SpeedSelect.Four));
+    }
+
     private const string TiltDisabled = "Tilt is disabled for the v1.2 play-test build";
 
     [Fact(Skip = TiltDisabled)]
@@ -816,13 +944,13 @@ public class RclControllerTests
         Assert.StartsWith("PCS", h.Controller.DisplayText);
 
         h.Set(i => i with { Ind = IndBrake.Emerg });
-        h.Run(h.Settings.EmergencyMinimumSeconds);
+        h.Run(h.Settings.PcsResetSeconds - 10);
         h.PressRsc();
         h.Set(i => i with { Ind = IndBrake.Rel });
         Assert.Equal(PenaltyKind.Emergency, h.Controller.Penalty);
 
         h.Set(i => i with { Ind = IndBrake.Emerg });
-        h.Run(h.Settings.PcsResetSeconds - h.Settings.EmergencyMinimumSeconds);
+        h.Run(10);
         Assert.Contains(h.Talk, m => m.Contains("P C S reset"));
         h.PressRsc();
         h.Set(i => i with { Ind = IndBrake.Rel });
@@ -840,7 +968,7 @@ public class RclControllerTests
     }
 
     [Fact]
-    public void BellRingsForTwoSecondsAsSoonAsAStoppedTrainIsToldToMove()
+    public void BellRingsForFiveSecondsAsSoonAsAStoppedTrainIsToldToMove()
     {
         var h = new Harness();
         h.ReadyToMove();
@@ -852,10 +980,27 @@ public class RclControllerTests
         Assert.True(h.Controller.Command.Bell);
         Assert.True(h.Loco.Speed < 0.2);
 
-        h.Run(1.8);
+        h.Run(4.8);
         Assert.True(h.Controller.Command.Bell);
         h.Run(0.3);
         Assert.False(h.Controller.Command.Bell);
+    }
+
+    [Fact]
+    public void PowerWaitsThreeSecondsAfterAStoppedTrainIsToldToMove()
+    {
+        var h = new Harness();
+        h.ReadyToMove();
+        h.PressRsc();
+        h.Set(i => i with { Speed = SpeedSelect.Four });
+
+        h.Run(2.5);
+        Assert.Equal(0, h.Controller.Command.Throttle);
+        Assert.True(h.Controller.Command.Bell);
+
+        h.Run(1.0);
+        Assert.True(h.Controller.Command.Throttle > 0, "expected load after the first 3 seconds of the auto bell");
+        Assert.True(h.Controller.Command.Bell);
     }
 
     [Fact]

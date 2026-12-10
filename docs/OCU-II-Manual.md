@@ -177,7 +177,7 @@ once. Speed control doesn't use the train brake.
 | **Stop** | No power. A moving train is braked to a stand still. |
 | **Coast B** | No power and a light locomotive brake (about 15 psi), so the train gradually stops. Above 2 mph it brakes harder to bring the train down to 2 mph. **[typical]** |
 | **Coast** | No power and no brake, but above 2 mph the locomotive brake brings the train down to 2 mph. **[typical]** |
-| **Couple** | About 1 mph, for coupling (job aid 1.6). |
+| **Couple** | About 1 mph, for coupling (job aid 1.6). Light power only (up to notch 2); use 4 or higher if the cut will not creep. |
 | **4** | 4 mph. |
 | **7** | 7 mph. **[typical]** |
 | **10** | 10 mph. **[typical]** |
@@ -202,8 +202,9 @@ of its three positions you put it.
 ### 4.3 AUTO: train brake selector (top left paddle)
 
 This controls the **automatic (train) air brake**, the brakes on the whole train, through the brake
-pipe. The paddle is spring-loaded: each push steps the brake one position toward Charge, each pull
-steps it one position toward Rel, and the paddle returns to centre when you let go. The AUTO lamps
+pipe. The paddle is spring-loaded and returns to centre when you let go. Hold it up (left mouse, or Num 9)
+to step the brake one position toward Charge about every 2.5 seconds. Hold it down (right mouse, or
+Num 3) to release the brake straight to Rel. The AUTO lamps
 show the selected position. Each position asks for a set reduction of the equalizing reservoir:
 
 | Position | Reduction | Use |
@@ -242,6 +243,7 @@ doing.
 - The on-board computer never applies less locomotive brake than IND asks for, but speed control or
   Stop may apply more.
 - The locomotive won't take power unless IND is in Rel.
+- When a move from a stop is started, the independent brake stays on until the locomotive starts to load.
 - IND at Med or Full while SPEED is at 4 or higher drags the locomotive brakes (section 8.4).
 - **Moving IND into Emerg always causes an emergency penalty**, even when standing still. Recovering
   takes at least a minute (section 9.2). The job aid uses Emerg on purpose when leaving the OCU or
@@ -263,8 +265,9 @@ doing.
   always fails (section 11).
 - **Time / Status toggle** (both positions are momentary; it springs back to centre)
     - **Up (Time)**: held for about 2 seconds with the train stopped, until it gives a short beep,
-      starts a **tilt time-out**, bypassing the tilt (man-down) protection for work that needs the
-      OCU tipped. Tilt itself isn't simulated (section 8.7).
+      starts an **RSC time-out**, bypassing the RSC vigilance timer for 5 minutes by default
+      (`RscBypassSeconds`). On a real unit the same gesture starts a **tilt time-out**; tilt itself
+      isn't simulated here, so when tilt returns Time will do both (section 8.1, 8.7).
     - **Down (Status)**: a **status report** on the display and from the talker. When the consist is
       ready: railroad, engine number, OCU letter (A, B or AnB), "Consist ready", pullback
       protection status, then "Brake pipe fully charged" if the pipe is charged, and Out. When the
@@ -274,8 +277,10 @@ doing.
     - **Up (Bell/Horn ▲)** is momentary: horn and bell while held. It springs back to where it was.
     - **Middle (Bell)**: bell on.
     - **Down (Off)**: bell off.
-    - The bell also rings by itself for about 2 seconds when a stopped train is told to move, before
-      it starts rolling.
+    - The bell also rings by itself for about 5 seconds when a stopped train is told to move. Power
+      stays at idle for the first 3 seconds of that ring, then the engine begins to load (the bell
+      length is timed from a BC Rail OCU IIE video with the Bell switch Off; the 3-second hold is a
+      choice, shorter than that clip's roughly 5 seconds).
     - If you switch the bell in Run8 itself, the toggle leaves it alone until you next move it.
 
 ### 4.6 Emulator strip (rear panel functions)
@@ -398,9 +403,9 @@ Talker messages include:
 - The penalty cause followed by its recovery instruction, for example "Reset safety control
   timeout. Recover train brake from beltpack." The causes include "Operator requested emergency",
   "Illegal reverser change" and "Communication interrupted".
-- Moving AUTO to **Full**: "Operator requested train brake" then "Recover train brake from
-  beltpack". This is not a penalty; release is still section 9.4 (Stop, AUTO to Rel, wait for
-  brake recovery complete).
+- Moving AUTO off **Rel** to Min, Light, Med or Full: "Operator requested train brake" then
+  "Recover train brake from beltpack". This is not a penalty; release is still section 9.4
+  (Stop, AUTO to Rel, wait for brake recovery complete).
 - Unsolicited "Brake recovery complete", then "Consist ready", pullback off, then "Brake pipe fully
   charged" and Out. Separately, "Brake pipe fully charged" when the pipe has charged with AUTO in
   Charge.
@@ -480,9 +485,9 @@ Once moving, you can change between speeds freely without RSC.
   need IND on a yard grade.
 - **To stop:** move SPEED to **Stop**. Power comes off, the locomotive brake slows the train at about 1 mph per second, and once it's stopped the full locomotive brake applies.
 - **With cars:** the locomotive brake alone may not hold a heavy train. Use AUTO (train brake) to
-  stop it: Min to Full as needed. Moving AUTO to Full also gets the talker message "Operator
-  requested train brake." Then put SPEED to Stop, return AUTO to Rel, and wait for "Brake
-  recovery complete" before moving again (job aid 5.5).
+  stop it: Min to Full as needed. Leaving Rel also gets the talker message "Operator requested
+  train brake." Then put SPEED to Stop, return AUTO to Rel, and wait for "Brake recovery
+  complete" before moving again (job aid 5.5).
 
 ### 7.5 Coupling (job aid 1.6)
 
@@ -528,6 +533,10 @@ Whenever SPEED is off Stop, or the train is moving, the RSC timer runs.
 Pressing RSC resets the timer. Before the alarm sounds, moving any other control on the OCU resets
 it too. Once the alarm is sounding, only RSC does. **[typical]**
 
+Holding **Time** until it gives a short beep, with the train stopped, starts an **RSC time-out**:
+the vigilance timer is bypassed for **5 minutes** by default (`RscBypassSeconds`). On a real unit
+that gesture is the tilt time-out; tilt isn't simulated here (section 8.7).
+
 ### 8.2 Communication loss
 
 If the locomotive stops answering for **3 seconds**, the display shows `NO LINK`. This happens if Run8 closes or the Custom Input Device is disabled. If the train was cleared to move at the time, a **service penalty** occurs.
@@ -570,11 +579,11 @@ Check the IND and DIR lamps yourself.
 
 ### 8.6 Automatic functions
 
-- **Wheel slip:** power is cut back and sand applied automatically, and the display shows
-  `WHEEL SLIP`.
+- **Wheel slip:** power is cut back one notch at a time while the wheels slip, sand is applied for 30 seconds, and the display shows `WHEEL SLIP`.
 - **Traction motor stall:** if Couple has been selected for 20 seconds and the train still hasn't
-  moved, the OCU shows `CAUTION TRAC MTR STALL` and the talker says "Locomotive movement
-  failure". **[typical]**
+  moved, power comes off, the OCU shows `CAUTION TRAC MTR STALL`, and the talker says
+  "Locomotive movement failure". Select Stop (or a higher speed) to try again; Couple will not
+  keep shoving. **[typical]**
 - **Cab alerter:** Run8's cab alerter is acknowledged automatically in BELTPACK, as on a real RCL
   locomotive, where RSC replaces it.
 - **Slow speed control:** turned off in Run8 at each changeover to BELTPACK.
@@ -591,7 +600,8 @@ protection is bypassed for 60 seconds for work that needs the OCU tipped (job ai
 4.5).
 
 Tilting isn't simulated, since there's no way to tip an on-screen OCU. Holding Time still gives the
-beep, `TIME` on the display and the talker message.
+beep, `TIME` on the display and the talker message, and while tilt is off it bypasses RSC instead
+(section 8.1).
 
 ---
 
@@ -654,7 +664,7 @@ the **reverser has been in neutral and the train brake fully applied for 2 minut
 release.
 
 The beltpack handles this for you. During an emergency penalty in BELTPACK, it holds the reverser in
-neutral and the train brake in emergency, and counts down on the display (`PCS 120`, `PCS 119`, ...).
+neutral and the train brake in emergency, and counts down on the display (`PCS 60`, `PCS 59`, ...).
 When the count reaches zero, the talker says *"P C S reset. Recover emergency from
 beltpack."* Then do the normal emergency recovery (section 9.2). The release at the end of the
 recovery closes the PCS.
@@ -742,11 +752,11 @@ Every function works with the mouse. Keyboard keys can be bound to OCU controls 
 work while Run8 or the beltpack is the active window. Bound keys are hidden from Run8, so they don't
 also trigger Run8 commands.
 
-The default bindings use the **numeric keypad**, with NumLock on:
+The default bindings use the **numeric keypad**, with NumLock on, plus Right Alt for RSC:
 
 | Key | Function | Key | Function |
 |---|---|---|---|
-| Num 8 / Num 2 | SPEED up / down | Num 5 | RSC |
+| Num 8 / Num 2 | SPEED up / down | Right Alt | RSC |
 | Num 6 / Num 4 | DIR toward Fwd / Rev | Num 0 | Horn (hold) |
 | Num 9 / Num 3 | AUTO apply / release | Num . | Bell on/off |
 | Num 7 / Num 1 | IND apply / release | Num + | Status |
@@ -776,24 +786,14 @@ Changes take effect after **Reload settings**. Useful settings:
 | `Railroad` | *(empty)* | Railroad initials spoken before the unit number in status messages, for example `BNSF`. Also on the right-click menu, which lists the railroads with a recording. |
 | `LocomotiveFromRun8` *(top level)* | true | Use the unit number of the locomotive you control in Run8 instead of `LocomotiveId`. Run8 doesn't send it to input devices, so it's read from `Run8.log` in the game folder, which records it each time you take a train. |
 | `Run8Folder` *(top level)* | *(empty)* | Run8's install folder. Only needed if the folder can't be found from the running game. |
-| `IndLowPsi`, `IndMedPsi`, `IndFullPsi` | 15, 30, 45 | Locomotive brake cylinder pressure for each IND position |
-| `CoastBPsi`, `CoastLimitMph` | 15, 2 | Coast B's locomotive brake, and the speed Coast and Coast B bring the train down to |
-| `BrakeStepPsi`, `BrakeStepUpSeconds` | 4, 1 | Size of each step of locomotive brake speed control applies, and the wait before adding another |
-| `BrakeTooSlowMphPerSecond`, `BrakeTooFastMphPerSecond` | 0.1, 0.6 | Speed control adds brake while the train slows less than the first, and takes a step off if it slows faster than the second |
-| `MinReductionPsi` ... `FullReductionPsi` | 7, 12, 18, 26 | Train brake reduction for each AUTO position |
-| `SelfTestSeconds` | 10 | Self-test length. Set 60 for the real unit's timing. |
 | `RscTimeoutSeconds`, `RscWarningSeconds` | 50, 10 | RSC alarm and penalty timing |
-| `SpeedSelectWindowSeconds` | 5 | Time allowed after RSC to select a speed |
 | `RscWindowSeconds` | 3 | Time allowed after RSC for the next recovery step |
-| `DraggingBrakeSeconds` | 30 | Time to back off dragging brakes before the service penalty |
-| `AutoBellSeconds` | 2 | How long the bell rings when a stopped train is told to move. 0 turns it off. |
-| `EmergencyMinimumSeconds` | 60 | Minimum wait before an emergency can be recovered |
-| `LowMainReservoirPsi` | 110 | Power is blocked below this |
+| `WheelSlipSandSeconds` | 30 | Seconds sand stays on after wheel slip is detected |
 | `TalkerEnabled` | true | Talker on or off |
 | `TalkerVolume` | 50 | Talker volume in percent: 25, 50, 75 or 100. Also on the right-click menu. |
 | `SoundVolume` | 0.35 | Beeper volume, 0 to 1 |
 
-The settings file stores every value. When a new version changes the operating defaults, it resets
+The settings file holds the settings above. The timing and brake tuning is fixed in the program. When a new version changes the operating defaults, it resets
 the operating values in your file to the new ones once, keeping your locomotive number, OCU letter,
 channel, keys, window position and sound settings.
 
@@ -817,7 +817,7 @@ for working out what happened after an unexpected penalty.
 | Speeds, brake pressures and timings | Set per railroad | Typical settings (marked **[typical]**) |
 | Moving the wrong way for a while (rolling back against the selected direction) | Penalty | Not detected: Run8 doesn't report which way the train is moving |
 | Tilt sensor and tilt time-out (Time) | Built in | Time gives the beep and message; tilt isn't simulated |
-| Emergency recovery wait | Undocumented | 60 seconds plus Run8's 2-minute PCS reset |
+| Emergency recovery wait | Undocumented | 60 seconds (and Run8's 60-second PCS reset) |
 | RSC test revving the engine | Engine revs in neutral | No rev |
 | Battery, strobe lights, ATT'N button, snow brake | Present | Not simulated |
 | Speed control | On-board computer, railroad-tuned | Tuned against Run8 telemetry on light engines. Heavy trains may behave differently. |

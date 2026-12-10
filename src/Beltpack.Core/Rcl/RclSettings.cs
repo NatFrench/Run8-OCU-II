@@ -15,6 +15,10 @@ public sealed class RclSettings
     public string OcuLetter { get; set; } = "A";
     public string Channel { get; set; } = "F1";
 
+    // Show messages and speed from the locomotive on the OCU display. Not in release settings.json;
+    // tester builds can still change it.
+    public bool ShowLocomotiveMessages { get; set; } = true;
+
     // Speed selector targets in mph. Couple ~1 mph per the CANAC job aid; the rest are typical
     // settings, and railroads could have others programmed.
     public double CoupleMph { get; set; } = 1.0;
@@ -28,15 +32,23 @@ public sealed class RclSettings
     // too-fast rates. Tuned against Run8 V3 telemetry on a light engine, which picks up about
     // 1 mph/s in notch 1 and carries on accelerating for about half a second after power comes off.
     public int MaxThrottleNotch { get; set; } = 8;
+    // Couple is a gentle bump/stretch (~1 mph), not for starting a heavy drag. Keep authority low;
+    // if the cut won't creep, the operator selects 4 or higher.
+    public int CoupleMaxThrottleNotch { get; set; } = 2;
     public double RampTooSlowMphPerSecond { get; set; } = 0.25;
     public double RampTooFastMphPerSecond { get; set; } = 1.0;
     public double ThrottleStepUpSeconds { get; set; } = 2.0;
     public double ThrottleStepDownSeconds { get; set; } = 1.5;
     public double ArrivalSeconds { get; set; } = 0.5;
     public double ArrivalStepDownSeconds { get; set; } = 0.5;
+    // Couple trims closer in: shorter arrival look-ahead and a tighter hold than the higher selects.
+    public double CoupleArrivalSeconds { get; set; } = 0.25;
     // Once at the selected speed, power isn't added back until the train has dropped this far
-    // below it or is clearly slowing.
+    // below it or is clearly slowing. Couple uses the tighter CoupleHoldBandMph. Ten and Max use
+    // the wider HighSpeed* bands: Run8 only reports whole mph at/above 10, so ±0.5 would chase.
     public double HoldBandMph { get; set; } = 0.5;
+    public double CoupleHoldBandMph { get; set; } = 0.3;
+    public double HighSpeedHoldBandMph { get; set; } = 0.5;
     public double HoldDropMphPerSecond { get; set; } = 0.05;
     public int ReleasingBrakeCylinderPsi { get; set; } = 8;
     // More than OverspeedDeadbandMph over the selected speed (or CoastLimitMph in Coast), the
@@ -44,14 +56,26 @@ public sealed class RclSettings
     // if the train isn't slowing by the too-slow rate, one off if it slows faster than the too-fast
     // rate, and off a step at a time as it gets back to the selected speed. Back at the selected
     // speed, a step is added only if the train picks up again, so it can hold a train on a grade.
-    // There's no limit short of full locomotive brake.
+    // There's no limit short of full locomotive brake. Couple uses CoupleOverspeedDeadbandMph;
+    // Ten and Max use HighSpeedOverspeedDeadbandMph for the same whole-mph reason.
     public double OverspeedDeadbandMph { get; set; } = 0.5;
+    public double CoupleOverspeedDeadbandMph { get; set; } = 0.3;
+    public double HighSpeedOverspeedDeadbandMph { get; set; } = 0.5;
     public double BrakeStepPsi { get; set; } = 4;
     public double BrakeTooSlowMphPerSecond { get; set; } = 0.1;
     public double BrakeTooFastMphPerSecond { get; set; } = 0.6;
     public double BrakeStepUpSeconds { get; set; } = 1.0;
     public double BrakeStepDownSeconds { get; set; } = 1.5;
     public double BrakeArrivalStepSeconds { get; set; } = 1.0;
+    // Ten and Max step more slowly so one rounded mph overshoot doesn't cascade before Run8's
+    // lagged acceleration reading catches up.
+    public double HighSpeedArrivalSeconds { get; set; } = 1.0;
+    public double HighSpeedArrivalStepDownSeconds { get; set; } = 1.0;
+    public double HighSpeedThrottleStepUpSeconds { get; set; } = 3.0;
+    public double HighSpeedThrottleStepDownSeconds { get; set; } = 2.5;
+    public double HighSpeedBrakeStepUpSeconds { get; set; } = 2.0;
+    public double HighSpeedBrakeStepDownSeconds { get; set; } = 2.5;
+    public double HighSpeedBrakeArrivalStepSeconds { get; set; } = 2.0;
     public byte StopIndy { get; set; } = 255;
     // Stop brings a moving train to rest at a steady rate on the locomotive brake, then holds it with
     // StopIndy. The rate and how the brake is worked to hold it are guesses.
@@ -101,6 +125,9 @@ public sealed class RclSettings
     // The job aid has Time held "until double beeping alarm sounds"; a real unit gives one short beep
     // after Time has been held for about 2 s.
     public double TiltTimeoutHoldSeconds { get; set; } = 2;
+    // Holding Time (same gesture as the tilt time-out) also bypasses the RSC vigilance timer for
+    // this long. Tilt itself is still switched off; when it returns, Time will do both.
+    public double RscBypassSeconds { get; set; } = 300;
     public double EmergencyMinimumSeconds { get; set; } = 60;
 
     // Typical railroad settings rather than the job aid.
@@ -112,13 +139,18 @@ public sealed class RclSettings
     public double DraggingBrakeSeconds { get; set; } = 30;
     public double TractionStallSeconds { get; set; } = 20;
     // Bell rung automatically when a stopped train is told to move; 0 turns it off.
-    public double AutoBellSeconds { get; set; } = 2;
+    // BC Rail OCU IIE video (~2011): Bell switch Off, ~4 strikes over ~5 s after SPEED leaves Stop;
+    // prime mover began to load near the end of that ring (~5 s after the move was commanded).
+    public double AutoBellSeconds { get; set; } = 5;
+    // Hold throttle at idle this long after commanding a move from a stop (0 = no hold). Shorter
+    // than the bell's ring (AutoBellSeconds), so power comes on partway through it.
+    public double MovePowerDelaySeconds { get; set; } = 3;
 
     /// <summary>
     /// Run8 only resets an open PCS after the reverser has been centred and the train brake fully
     /// applied for this long, followed by a release.
     /// </summary>
-    public double PcsResetSeconds { get; set; } = 120;
+    public double PcsResetSeconds { get; set; } = 60;
     public double CommLossSeconds { get; set; } = 3;
 
     public int RecoveryBrakePipeTolerancePsi { get; set; } = 4;
@@ -127,9 +159,13 @@ public sealed class RclSettings
     public int LowBrakePipePsi { get; set; } = 55;
     // How long wheel slip lasts before the talker calls it severe. A guess.
     public double SevereWheelSlipSeconds { get; set; } = 3;
+    // Minimum gap before the severe wheel slip announcement can repeat, so a brief re-grab doesn't
+    // play it twice.
+    public double SevereWheelSlipRepeatSeconds { get; set; } = 30;
 
     public bool AutoAcknowledgeCabAlerter { get; set; } = true;
     public bool SandOnWheelSlip { get; set; } = true;
+    public double WheelSlipSandSeconds { get; set; } = 30;
 
     public double TargetMph(Ocu.SpeedSelect s) => s switch
     {
@@ -140,4 +176,50 @@ public sealed class RclSettings
         Ocu.SpeedSelect.Max => MaxMph,
         _ => 0,
     };
+
+    /// <summary>
+    /// Ten and Max sit where Run8 reports whole mph only; they need coarser hold bands and
+    /// slower step timings than the tenths-resolution selects below 10 mph.
+    /// </summary>
+    public bool IsHighSpeed(Ocu.SpeedSelect s) =>
+        s is Ocu.SpeedSelect.Ten or Ocu.SpeedSelect.Max;
+
+    public double HoldBandFor(Ocu.SpeedSelect s) => s switch
+    {
+        Ocu.SpeedSelect.Couple => CoupleHoldBandMph,
+        Ocu.SpeedSelect.Ten or Ocu.SpeedSelect.Max => HighSpeedHoldBandMph,
+        _ => HoldBandMph,
+    };
+
+    public double OverspeedDeadbandFor(Ocu.SpeedSelect s) => s switch
+    {
+        Ocu.SpeedSelect.Couple => CoupleOverspeedDeadbandMph,
+        Ocu.SpeedSelect.Ten or Ocu.SpeedSelect.Max => HighSpeedOverspeedDeadbandMph,
+        _ => OverspeedDeadbandMph,
+    };
+
+    public double ArrivalSecondsFor(Ocu.SpeedSelect s) => s switch
+    {
+        Ocu.SpeedSelect.Couple => CoupleArrivalSeconds,
+        Ocu.SpeedSelect.Ten or Ocu.SpeedSelect.Max => HighSpeedArrivalSeconds,
+        _ => ArrivalSeconds,
+    };
+
+    public double ArrivalStepDownFor(Ocu.SpeedSelect s) =>
+        IsHighSpeed(s) ? HighSpeedArrivalStepDownSeconds : ArrivalStepDownSeconds;
+
+    public double ThrottleStepUpFor(Ocu.SpeedSelect s) =>
+        IsHighSpeed(s) ? HighSpeedThrottleStepUpSeconds : ThrottleStepUpSeconds;
+
+    public double ThrottleStepDownFor(Ocu.SpeedSelect s) =>
+        IsHighSpeed(s) ? HighSpeedThrottleStepDownSeconds : ThrottleStepDownSeconds;
+
+    public double BrakeStepUpFor(Ocu.SpeedSelect s) =>
+        IsHighSpeed(s) ? HighSpeedBrakeStepUpSeconds : BrakeStepUpSeconds;
+
+    public double BrakeStepDownFor(Ocu.SpeedSelect s) =>
+        IsHighSpeed(s) ? HighSpeedBrakeStepDownSeconds : BrakeStepDownSeconds;
+
+    public double BrakeArrivalStepFor(Ocu.SpeedSelect s) =>
+        IsHighSpeed(s) ? HighSpeedBrakeArrivalStepSeconds : BrakeArrivalStepSeconds;
 }

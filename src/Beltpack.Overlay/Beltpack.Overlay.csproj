@@ -24,6 +24,11 @@
     <DefineConstants>$(DefineConstants);SOFTWARE_RENDER</DefineConstants>
   </PropertyGroup>
 
+  <!-- dotnet publish -p:TesterBuild=true: keeps all internal RclSettings tunables in settings.json. -->
+  <PropertyGroup Condition="'$(TesterBuild)' == 'true'">
+    <DefineConstants>$(DefineConstants);TESTER_BUILD</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <Resource Include="Skin\*.png;Skin\skin.json;taskbar.ico" />
   </ItemGroup>

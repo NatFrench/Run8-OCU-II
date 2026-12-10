@@ -48,7 +48,7 @@ function ConvertTo-Pdf([string]$markdown, [string]$pdf) {
 
 dotnet publish (Join-Path $root 'src\Beltpack.Overlay') -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
-    -p:DebugType=none "-p:SoftwareRender=$([bool]$SoftwareRender)" -o $publish --nologo
+    -p:DebugType=none "-p:SoftwareRender=$([bool]$SoftwareRender)" "-p:TesterBuild=$([bool]$Tester)" -o $publish --nologo
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 New-Item -ItemType Directory $stage | Out-Null

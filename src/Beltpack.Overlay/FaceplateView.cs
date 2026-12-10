@@ -231,7 +231,11 @@ public sealed class FaceplateView : FrameworkElement
     // AUTO is spring-loaded: it only leaves the centre while held or for a moment after each step.
     // Applying pushes it away from the operator, following the list up toward Charge; releasing
     // pulls it toward them.
-    private string AutoPose(double now) => Lean(_autoHeld != 0 ? _autoHeld : now < _autoKickUntil ? _autoKick : 0);
+    private string AutoPose(double now)
+    {
+        int held = _autoHeld != 0 ? _autoHeld : _panel.AutoHeld;
+        return Lean(held != 0 ? held : now < _autoKickUntil ? _autoKick : 0);
+    }
 
     // Forward pushes the paddle away from the operator; reverse pulls it toward them.
     private string DirPose() => Lean(_panel.Dir switch
@@ -273,7 +277,7 @@ public sealed class FaceplateView : FrameworkElement
         _regions.Add(new Region(legends["bell_horn"].ToRect(), "Bell / Horn: hold for horn", Hold: p.SetHorn));
         _regions.Add(new Region(legends["bell"].ToRect(), "Bell on", Click: () => { p.BellHorn = BellHorn.Bell; p.Notify(); }));
         _regions.Add(new Region(legends["bell_off"].ToRect(), "Bell off", Click: () => { p.BellHorn = BellHorn.Off; p.Notify(); }));
-        _regions.Add(new Region(legends["time"].ToRect(), "Time: hold about 2 s, stopped, for the tilt time-out beep", Hold: h => p.SetButton(nameof(OcuPanel.TiltTimeout), h)));
+        _regions.Add(new Region(legends["time"].ToRect(), "Time: hold about 2 s, stopped, for the RSC time-out (tilt time-out when tilt returns)", Hold: h => p.SetButton(nameof(OcuPanel.TiltTimeout), h)));
         _regions.Add(new Region(legends["status"].ToRect(), "Status: hold", Hold: h => p.SetButton(nameof(OcuPanel.Status), h)));
         _regions.Add(new Region(legends["brightness"].ToRect(), "Brightness: click to step the lamps and display Full, Medium, Low",
             Click: p.StepBrightness));
@@ -287,15 +291,18 @@ public sealed class FaceplateView : FrameworkElement
                 p.SetButton(nameof(OcuPanel.Rsc), h);
             }));
         }
-        _regions.Add(new Region(LeverRect(_auto), "AUTO brake paddle: click to apply, right-click to release, or wheel",
-            Step: d => p.StepAuto(d), Id: "auto"));
+        _regions.Add(new Region(LeverRect(_auto),
+            "AUTO brake paddle: click and hold to apply (~2.5 s per step), right-click and hold (~2.5 s) to release to Rel",
+            Hold: h => p.SetAutoHold(1, h),
+            HoldDown: h => p.SetAutoHold(-1, h),
+            Id: "auto"));
         _regions.Add(new Region(LeverRect(_dir), "DIR paddle: click for forward, right-click for reverse, or wheel",
             Step: d => p.StepDir(d)));
         _regions.Add(new Region(LeverRect(_bell),
             "Bell / Horn: click for bell, click again and hold for horn, right-click to step down",
             Step: p.StepBell, Hold: p.SetHorn, Id: "bell"));
         _regions.Add(new Region(LeverRect(_time),
-            "Time / Status: click and hold up for the tilt time-out, right-click and hold down for status",
+            "Time / Status: click and hold up for the RSC time-out, right-click and hold down for status",
             Hold: h => p.SetButton(nameof(OcuPanel.TiltTimeout), h),
             HoldDown: h => p.SetButton(nameof(OcuPanel.Status), h)));
         _regions.Add(new Region(_ind.Bounds, "IND brake knob: click to apply, right-click to release, or wheel",

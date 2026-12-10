@@ -18,13 +18,15 @@ public sealed class CommandSender
     private readonly double _refreshSeconds;
     private readonly Dictionary<Run8Message, byte> _last = new();
     private double _sinceRefresh;
-    private bool? _bellWanted;
-    private double _bellPressLeft, _bellConfirmLeft, _bellMatchLeft;
+    private readonly ToggleButton _bell;
+    private readonly ToggleButton _sander;
 
     public CommandSender(Action<Run8Message, byte> send, double refreshSeconds = 0.5)
     {
         _send = send;
         _refreshSeconds = refreshSeconds;
+        _bell = new ToggleButton(send, Run8Message.Bell, LocoStatus1.BellOn);
+        _sander = new ToggleButton(send, Run8Message.Sander, LocoStatus1.Sander);
     }
 
     /// <summary>Lets go of any held button and starts afresh, for a changeover or shutdown.</summary>
@@ -33,12 +35,8 @@ public sealed class CommandSender
         if (_last.GetValueOrDefault(Run8Message.IndyBailoff) == 1)
             _send(Run8Message.IndyBailoff, 0);
         _last.Clear();
-        _bellWanted = null;
-        if (_bellPressLeft > 0)
-        {
-            _bellPressLeft = 0;
-            _send(Run8Message.Bell, 0);
-        }
+        _bell.Reset();
+        _sander.Reset();
     }
 
     /// <summary>
@@ -54,7 +52,8 @@ public sealed class CommandSender
 
     public void Send(LocoCommand c, double dt, Run8Telemetry? telemetry = null)
     {
-        SendBell(c.Bell, dt, telemetry);
+        _bell.Send(c.Bell, dt, telemetry);
+        _sander.Send(c.Sander, dt, telemetry);
         _sinceRefresh += dt;
         bool refresh = _sinceRefresh >= _refreshSeconds;
         if (refresh)
@@ -74,44 +73,63 @@ public sealed class CommandSender
         Put(Run8Message.HeadlightFront, c.HeadlightFront, false);
         Put(Run8Message.HeadlightRear, c.HeadlightRear, false);
         Put(Run8Message.Horn, Bool(c.Horn), false);
-        Put(Run8Message.Sander, Bool(c.Sander), false);
         Put(Run8Message.Alerter, Bool(c.Alerter), false);
         // Run8's slow speed control cuts power at whatever speed it was set at, which would cap the
         // selected speed. Its state isn't in telemetry, so it's switched off once per changeover.
         Put(Run8Message.SlowSpeedOnOff, 0, false);
     }
 
-    private void SendBell(bool wanted, double dt, Run8Telemetry? telemetry)
+    /// <summary>
+    /// Run8's bell and sander are push-button toggles that flip on/off with each press, so each is
+    /// matched to Run8's reported status flag by pulsing it for a short window after a change.
+    /// </summary>
+    private sealed class ToggleButton(Action<Run8Message, byte> send, Run8Message message, LocoStatus1 flag)
     {
-        bool moved = _bellWanted is not null && _bellWanted != wanted;
-        if (_bellWanted != wanted)
-        {
-            _bellWanted = wanted;
-            _bellMatchLeft = BellMatchSeconds;
-            _bellConfirmLeft = 0;
-        }
+        private bool? _wanted;
+        private double _pressLeft, _confirmLeft, _matchLeft;
 
-        if (_bellPressLeft > 0)
+        public void Reset()
         {
-            _bellPressLeft -= dt;
-            if (_bellPressLeft <= 0)
+            _wanted = null;
+            if (_pressLeft > 0)
             {
-                _send(Run8Message.Bell, 0);
-                _bellConfirmLeft = BellConfirmSeconds;
+                _pressLeft = 0;
+                send(message, 0);
             }
-            return;
         }
 
-        _bellConfirmLeft -= dt;
-        _bellMatchLeft -= dt;
-        bool press = telemetry is null
-            ? moved
-            : _bellMatchLeft > 0 && _bellConfirmLeft <= 0
-              && telemetry.LocoStatus1.HasFlag(LocoStatus1.BellOn) != wanted;
-        if (press)
+        public void Send(bool wanted, double dt, Run8Telemetry? telemetry)
         {
-            _send(Run8Message.Bell, 1);
-            _bellPressLeft = BellPressSeconds;
+            bool moved = _wanted is not null && _wanted != wanted;
+            if (_wanted != wanted)
+            {
+                _wanted = wanted;
+                _matchLeft = BellMatchSeconds;
+                _confirmLeft = 0;
+            }
+
+            if (_pressLeft > 0)
+            {
+                _pressLeft -= dt;
+                if (_pressLeft <= 0)
+                {
+                    send(message, 0);
+                    _confirmLeft = BellConfirmSeconds;
+                }
+                return;
+            }
+
+            _confirmLeft -= dt;
+            _matchLeft -= dt;
+            bool press = telemetry is null
+                ? moved
+                : _matchLeft > 0 && _confirmLeft <= 0
+                  && telemetry.LocoStatus1.HasFlag(flag) != wanted;
+            if (press)
+            {
+                send(message, 1);
+                _pressLeft = BellPressSeconds;
+            }
         }
     }
 

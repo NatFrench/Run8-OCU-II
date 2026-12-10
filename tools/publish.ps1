@@ -13,7 +13,7 @@ if ($running) {
     exit 1
 }
 
-dotnet publish (Join-Path $root 'src\Beltpack.Overlay') -c Release -o $Destination --nologo
+dotnet publish (Join-Path $root 'src\Beltpack.Overlay') -c Release -p:TesterBuild=true -o $Destination --nologo
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Copy-Item (Join-Path $root 'docs\OCU-II-Manual.md') $Destination -Force
 
